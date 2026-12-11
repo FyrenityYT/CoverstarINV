@@ -295,7 +295,16 @@ function review(rows){
   };
 }
 var chat=[],busy=false;
-function invText(){return items.map(function(i){return[i.id,i.name,i.part||"",i.cat||"",i.loc||"",i.qty,i.min||0,gname(i.g)].join("|")}).join("\n").slice(0,40000)}
+function invText(){return items.map(function(i){return[i.name,i.part||"",i.cat||"",i.loc||"",i.qty,i.min||0,gname(i.g),"ref:"+i.id].join("|")}).join("\n").slice(0,40000)}
+function scrubIds(t){
+  t=String(t||"");
+  items.forEach(function(i){
+    var id=String(i.id);if(id.length<8)return;
+    var e=id.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    t=t.replace(new RegExp("[\\(\\[]?\\s*(?:(?:ref|id)\\s*[:#=]?\\s*)?"+e+"\\s*[\\)\\]]?","gi")," ");
+  });
+  return t.replace(/\(\s*\)|\[\s*\]/g,"").replace(/[ \t]{2,}/g," ").replace(/\s+([,.;:])/g,"$1").trim();
+}
 function gnorm(x){return String(x||"").toLowerCase().replace(/[^a-z0-9]/g,"").replace(/s$/,"")}
 function grpFind(n){
   var k=gnorm(n);if(!k)return"";
@@ -431,7 +440,7 @@ async function askAI(){
     var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.slice(-8).map(function(m){return{role:m.role,content:m.content}}),inventory:invText(),groups:groups.map(function(g){return g.name})}});
     if(r.error)throw new Error(await fnErr(r.error));
     var d=r.data||{};
-    var am={role:"assistant",content:d.reply||(d.actions&&d.actions.length?"Here is what I would change:":"No answer."),acts:(d.actions&&d.actions.length)?d.actions:null};
+    var am={role:"assistant",content:scrubIds(d.reply)||(d.actions&&d.actions.length?"Here is what I would change:":"No answer."),acts:(d.actions&&d.actions.length)?d.actions:null};
     chat.push(am);
     say(am.content+(am.acts?". "+am.acts.map(function(a){var x=actInfo(a);return x.ok?x.t:""}).filter(Boolean).join(". "):""));
   }catch(e){
