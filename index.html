@@ -83,6 +83,9 @@ button.pri{background:var(--acc);color:#fff;font-weight:600}
 .sr input{padding:9px 10px}
 .sr .n{flex:2;min-width:0}.sr .p{flex:1;min-width:0}.sr .q{flex:0 0 64px}
 .note{color:var(--mute);font-size:.8rem;margin-top:20px;text-align:center}
+#cl{max-height:45vh;overflow:auto;margin:12px 0}
+.msg{padding:10px 14px;border-radius:18px;margin:6px 0;max-width:88%;white-space:pre-wrap;background:var(--card)}
+.msg.u{background:var(--acc);color:#fff;margin-left:auto}
 </style>
 </head>
 <body>
@@ -107,6 +110,7 @@ button.pri{background:var(--acc);color:#fff;font-weight:600}
   </div>
   <div id="list"></div>
   <div class="tools">
+    <button id="ask">💬 Ask the assistant</button>
     <button id="copy">Copy as CSV</button>
     <button id="imp">Paste CSV import</button>
     <button id="scan">📷 Scan spreadsheet photo</button>
@@ -281,6 +285,30 @@ function review(rows){
     save();close();render();
   };
 }
+var chat=[],busy=false;
+function invText(){return items.map(function(i){return[i.name,i.part,i.cat,i.loc,i.qty,i.min,gname(i.g)].join(" | ")}).join("\n")}
+function drawChat(wait){
+  var el=$("cl");if(!el)return;
+  el.innerHTML=(chat.length||wait)?chat.map(function(m){return'<div class="msg '+(m.role==="user"?"u":"a")+'">'+esc(m.content)+'</div>'}).join("")+(wait?'<div class="msg a">Thinking…</div>':''):'<div class="empty" style="padding:24px 0">Try: “What is low on stock?”</div>';
+  el.scrollTop=el.scrollHeight;
+}
+async function askAI(){
+  var inp=$("ci");if(!inp)return;
+  var t=inp.value.trim();if(!t||busy)return;
+  chat.push({role:"user",content:t});inp.value="";busy=true;drawChat(true);
+  try{
+    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.filter(function(m){return m.content.indexOf("⚠")!==0}),inventory:invText()}});
+    if(r.error){var m=r.error.message;try{var j=await r.error.context.json();if(j&&j.error)m=j.error}catch(e){}throw new Error(m)}
+    chat.push({role:"assistant",content:(r.data&&r.data.reply)||"No answer."});
+  }catch(e){chat.push({role:"assistant",content:"⚠ "+(e.message||e)})}
+  busy=false;drawChat();
+}
+function openChat(){
+  open('<h2 style="margin:0">Assistant</h2><div class="meta">Ask about your parts. It only reads your list and can be wrong, so double-check before ordering.</div><div id="cl"></div><div class="grow"><input id="ci" placeholder="Ask a question"><button class="pri" id="cs">Send</button></div><div class="btns"><button id="fx">Close</button></div>');
+  $("fx").onclick=close;$("cs").onclick=askAI;
+  $("ci").onkeydown=function(e){if(e.key==="Enter")askAI()};
+  drawChat();
+}
 function csv(){
   var q=function(s){return'"'+String(s).replace(/"/g,'""')+'"'};
   return["name,part,category,location,qty,min,group"].concat(items.map(function(i){return[i.name,i.part,i.cat,i.loc,i.qty,i.min,gname(i.g)].map(q).join(",")})).join("\n");
@@ -342,6 +370,7 @@ $("imp").onclick=function(){
     save();close();render();
   };
 };
+$("ask").onclick=openChat;
 $("scan").onclick=function(){$("sf").click()};
 $("sf").onchange=function(e){var f=e.target.files[0];e.target.value="";if(f)scan(f)};
 $("si").onclick=async function(){
