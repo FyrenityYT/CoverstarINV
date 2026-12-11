@@ -122,8 +122,10 @@ button.pri{background:var(--acc);color:#fff;font-weight:600}
   <div class="tools">
     <button id="copy">Copy as CSV</button>
     <button id="imp">Paste CSV import</button>
+    <button id="impf">📄 Import spreadsheet file (Excel / CSV)</button>
     <button id="scan">📷 Scan spreadsheet photo</button>
     <input type="file" id="sf" accept="image/*" hidden>
+    <input type="file" id="xf" accept=".xlsx,.xls,.xlsm,.ods,.csv,.tsv,.txt" hidden>
   </div>
   <p class="note"><span id="sm">Synced across your devices.</span> · <a href="#" id="so" style="color:var(--acc)">Sign out</a></p>
 </div>
@@ -247,49 +249,168 @@ function form(id){
 }
 function shrink(file,max,q){return new Promise(function(res,rej){var im=new Image(),u=URL.createObjectURL(file);im.onload=function(){var s=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(q?c.toDataURL("image/jpeg",q):c)};im.onerror=function(){rej(new Error("Could not read that image."))};im.src=u})}
 function loadOCR(){return new Promise(function(ok,no){if(window.Tesseract)return ok();var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";s.onload=ok;s.onerror=function(){no(new Error("Could not load the text reader. Check your connection."))};document.head.appendChild(s)})}
-function parseScan(t){
-  var out=[];
-  t.split(/\r?\n/).forEach(function(l){
-    l=l.trim();if(l.length<3)return;
-    var c=l.split(/\t|\s{2,}|\|/).map(function(x){return x.trim()}).filter(Boolean),nm="",pt="",q=0;
-    if(c.length>=2){
-      var last=c[c.length-1];
-      if(/^\d+$/.test(last)){q=parseInt(last);c.pop()}
-      nm=c[0];pt=c.slice(1).join(" ");
-    }else{
-      var m=l.match(/^(.*?)\s+(\d+)$/);
-      if(m){nm=m[1];q=parseInt(m[2])}else nm=l;
-    }
-    if(!nm||(/^(name|item|part|description|qty|quantity)\b/i.test(nm)&&!q))return;
-    out.push({name:nm,part:pt,qty:q});
-  });
-  return out;
-}
 function msg(title,body){
   open('<h2 style="margin:0">'+title+'</h2><div class="meta" id="sp">'+body+'</div><div class="btns"><button class="pri" id="fx">OK</button></div>');
   $("fx").onclick=close;
 }
+function loadXLSX(){return new Promise(function(ok,no){if(window.XLSX)return ok();var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";s.onload=ok;s.onerror=function(){no(new Error("Could not load the spreadsheet reader. Check your connection."))};document.head.appendChild(s)})}
+function cleanGrid(rows){
+  rows=rows.map(function(r){return r.map(function(x){return String(x==null?"":x).trim()})}).filter(function(r){return r.some(Boolean)}).slice(0,2000);
+  if(!rows.length)return[];
+  var nc=Math.max.apply(null,rows.map(function(r){return r.length})),keep=[],c;
+  for(c=0;c<nc;c++)if(rows.some(function(r){return r[c]}))keep.push(c);
+  return rows.map(function(r){return keep.map(function(c){return r[c]||""})});
+}
+function gridFromOCR(d){
+  var L=(d.lines||[]).filter(function(l){return l.words&&l.words.length});
+  if(!L.length)return[];
+  var hs=L.map(function(l){return l.bbox.y1-l.bbox.y0}).sort(function(a,b){return a-b}),mh=hs[hs.length>>1]||20,gap=mh*1.3,cells=[];
+  L.forEach(function(l,ln){
+    var cur=null;
+    l.words.forEach(function(w){
+      var t=String(w.text||"").trim();
+      if(!t||/^[|_\-\u2014\u2013~=.,:;\\\/]+$/.test(t)){cur=null;return}
+      if(cur&&w.bbox.x0-cur.x1<=gap){cur.t+=" "+t;cur.x1=w.bbox.x1}
+      else{cur={ln:ln,x0:w.bbox.x0,x1:w.bbox.x1,t:t};cells.push(cur)}
+    });
+  });
+  if(!cells.length)return[];
+  var mn=Math.min.apply(null,cells.map(function(c){return c.x0})),mx=Math.max.apply(null,cells.map(function(c){return c.x1})),W=mx-mn||1;
+  var core=cells.filter(function(c){return c.x1-c.x0<W*.45}).sort(function(a,b){return a.x0-b.x0}),cols=[];
+  core.forEach(function(c){var k=cols[cols.length-1];if(k&&c.x0<=k.x1){k.x1=Math.max(k.x1,c.x1);k.n++}else cols.push({x0:c.x0,x1:c.x1,n:1})});
+  var need=Math.max(2,Math.round(L.length*.2));
+  cols=cols.filter(function(k){return k.n>=need});
+  if(!cols.length)return[];
+  var grid=L.map(function(){return cols.map(function(){return""})});
+  cells.forEach(function(c){
+    var j=-1;cols.forEach(function(k,i){if(j<0&&c.x0<k.x1&&c.x1>k.x0)j=i});
+    if(j<0)return;
+    grid[c.ln][j]=(grid[c.ln][j]?grid[c.ln][j]+" ":"")+c.t;
+  });
+  return cleanGrid(grid);
+}
+var FIELDS=[["name","Name"],["part","Part #"],["cat","Category"],["loc","Location"],["qty","Quantity"],["min","Low-stock alert"],["group","Group"]];
+var HK=[["min",/(min|reorder|low|threshold|par\s*level)/i],["qty",/^(qty|quantity|count|on\s*hand|stock|amount|units?|in\s*stock|have|total)/i],["part",/(part\s*(#|no|num)|p\/?n\b|sku|item\s*(#|no|num)|model|mpn|catalog|^#$|number)/i],["loc",/(loc|bin|shelf|aisle|position|where|place)/i],["cat",/(categ|type|kind|class)/i],["group",/(group|area|vehicle|warehouse|site|truck|shop)/i],["name",/(name|item|desc|product|material|title|part)/i]];
+function matchRow(h){
+  var used={},map=[],n=0;
+  h.forEach(function(x){
+    var f="";
+    if(x&&x.length<=24)for(var i=0;i<HK.length;i++){if(!used[HK[i][0]]&&HK[i][1].test(x)){f=HK[i][0];break}}
+    if(f){used[f]=1;n++}
+    map.push(f);
+  });
+  return{map:map,n:n};
+}
+function autoMap(g){
+  var i,m;
+  for(i=0;i<Math.min(6,g.length);i++){m=matchRow(g[i]);if(m.n>=2)return{map:m.map,hr:i}}
+  m=matchRow(g[0]);
+  if(m.n>=1&&!g[0].some(function(x){return /^\d+$/.test(x)}))return{map:m.map,hr:0};
+  var nc=g[0].length,map=g[0].map(function(){return""}),st=[],c,q=-1,nm=-1;
+  for(c=0;c<nc;c++){
+    var v=g.map(function(r){return String(r[c]||"").trim()}).filter(Boolean),n=v.length||1;
+    st.push({num:v.filter(function(x){return /^\d{1,6}$/.test(x)}).length/n,dig:v.filter(function(x){return /\d/.test(x)}).length/n});
+  }
+  for(c=nc-1;c>=0;c--)if(st[c].num>=.8){q=c;break}
+  if(q>=0)map[q]="qty";
+  for(c=0;c<nc;c++)if(c!==q&&st[c].dig<.5){nm=c;break}
+  if(nm<0)for(c=0;c<nc;c++)if(c!==q){nm=c;break}
+  if(nm>=0)map[nm]="name";
+  for(c=0;c<nc;c++)if(!map[c]&&st[c].dig>=.5&&st[c].num<.8){map[c]="part";break}
+  return{map:map,hr:-1};
+}
+function buildRows(sh){
+  var rows=[];
+  sh.grid.slice(sh.hr+1).forEach(function(r){
+    var o={name:"",part:"",cat:"",loc:"",qty:0,min:0,group:""};
+    sh.map.forEach(function(f,c){
+      if(!f)return;
+      var v=String(r[c]==null?"":r[c]).trim();
+      if(f==="qty"||f==="min")o[f]=Math.max(0,parseInt(v.replace(/[^\d-]/g,""))||0);else o[f]=v;
+    });
+    if(o.name)rows.push(o);
+  });
+  return rows.slice(0,1500);
+}
+var MS=null;
+function mapScreen(sheets,note){
+  sheets=sheets.filter(function(s){return s.grid&&s.grid.length&&s.grid[0].length});
+  if(!sheets.length)return msg("Nothing found","No rows were found. For a photo, try a closer, brighter, straight-on shot, or import the spreadsheet file instead.");
+  sheets.forEach(function(sh){var a=autoMap(sh.grid);sh.map=a.map;sh.hr=a.hr});
+  MS={sheets:sheets,si:0,note:note||""};
+  drawMap();
+}
+function drawMap(){
+  var sh=MS.sheets[MS.si],g=sh.grid,nc=g[0].length,old=document.querySelector("#sheet .mcols"),sl=old?old.scrollLeft:0,c;
+  var cols="";
+  for(c=0;c<nc;c++){
+    var opts='<option value="">(skip)</option>'+FIELDS.map(function(f){return'<option value="'+f[0]+'"'+(sh.map[c]===f[0]?" selected":"")+'>'+f[1]+'</option>'}).join("");
+    var smp=g.slice(sh.hr+1,sh.hr+4).map(function(r){return esc(String(r[c]||"").slice(0,28))||"&nbsp;"}).join("<br>");
+    cols+='<div style="flex:0 0 140px;min-width:0"><select data-mc="'+c+'">'+opts+'</select><div class="meta" style="margin-top:4px;word-break:break-word">'+(sh.hr>=0?'<b>'+esc(String(g[sh.hr][c]||"").slice(0,28))+'</b><br>':'')+smp+'</div></div>';
+  }
+  var nrows=g.length-(sh.hr+1);
+  open('<h2 style="margin:0">Match the columns</h2><div class="meta">'+esc(MS.note)+(MS.note?" ":"")+nrows+' rows found. Under each column, choose what it holds. Skip columns you do not need. The sample values show the first rows.</div>'
+    +(MS.sheets.length>1?'<label>Sheet</label><select id="msh">'+MS.sheets.map(function(x,i){return'<option value="'+i+'"'+(i===MS.si?" selected":"")+'>'+esc(x.name)+'</option>'}).join("")+'</select>':'')
+    +'<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="mh" style="width:auto"'+(sh.hr>=0?" checked":"")+'> This sheet has a header row</label>'
+    +'<div class="mcols" style="display:flex;gap:8px;overflow-x:auto;margin-top:10px;padding-bottom:6px">'+cols+'</div>'
+    +'<div class="meta" id="mer" style="color:var(--warn)"></div><div class="btns"><button id="fx">Cancel</button><button class="pri" id="mn">Next</button></div>');
+  var mc=document.querySelector("#sheet .mcols");if(mc)mc.scrollLeft=sl;
+  $("fx").onclick=close;
+  document.querySelectorAll("#sheet [data-mc]").forEach(function(sel){sel.onchange=function(){
+    var ci=+sel.dataset.mc,v=sel.value;
+    if(v)sh.map.forEach(function(f,k){if(f===v&&k!==ci)sh.map[k]=""});
+    sh.map[ci]=v;drawMap();
+  }});
+  $("mh").onchange=function(){sh.hr=this.checked?(sh.hr>=0?sh.hr:0):-1;drawMap()};
+  if($("msh"))$("msh").onchange=function(){MS.si=+this.value;drawMap()};
+  $("mn").onclick=function(){
+    if(sh.map.indexOf("name")<0){$("mer").textContent="Choose which column is the Name.";return}
+    review(buildRows(sh),true);
+  };
+}
 function scan(file){
-  var dead=false;
+  var dead=false,w=null;
   open('<h2 style="margin:0">Reading photo…</h2><div class="meta" id="sp">Loading text reader…</div><div class="btns"><button id="fx">Cancel</button></div>');
   $("fx").onclick=function(){dead=true;close()};
-  loadOCR().then(function(){return shrink(file,2000)}).then(function(cv){
-    return Tesseract.recognize(cv,"eng",{logger:function(m){var e=$("sp");if(!dead&&e&&m.status==="recognizing text")e.textContent="Reading… "+Math.round(m.progress*100)+"%"}});
-  }).then(function(r){if(!dead)review(parseScan(r.data.text))}).catch(function(e){if(!dead)msg("Scan failed",esc(e.message||e))});
+  loadOCR().then(function(){return shrink(file,2400)}).then(function(cv){
+    return Tesseract.createWorker("eng",1,{logger:function(m){var e=$("sp");if(!dead&&e&&m.status==="recognizing text")e.textContent="Reading… "+Math.round(m.progress*100)+"%"}}).then(function(wk){
+      w=wk;
+      return wk.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"}).then(function(){return wk.recognize(cv)});
+    });
+  }).then(function(r){
+    try{w&&w.terminate()}catch(e){}
+    if(dead)return;
+    mapScreen([{name:"Photo",grid:gridFromOCR(r.data)}],"Read from the photo, so check the sample values and fix any column that looks wrong.");
+  }).catch(function(e){try{w&&w.terminate()}catch(x){}if(!dead)msg("Scan failed",esc(e.message||e))});
+}
+function importFile(file){
+  var dead=false;
+  open('<h2 style="margin:0">Reading file…</h2><div class="meta">One moment…</div><div class="btns"><button id="fx">Cancel</button></div>');
+  $("fx").onclick=function(){dead=true;close()};
+  loadXLSX().then(function(){return file.arrayBuffer()}).then(function(buf){
+    var wb=XLSX.read(buf,{type:"array"});
+    var sheets=wb.SheetNames.map(function(n){return{name:n,grid:cleanGrid(XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:""}))}});
+    if(!dead)mapScreen(sheets,"");
+  }).catch(function(e){if(!dead)msg("Import failed",esc(e.message||e))});
 }
 function isDup(r,g){var p=(r.part||"").toLowerCase(),n=(r.name||"").toLowerCase();return items.some(function(x){return x.g===g&&(p?(x.part||"").toLowerCase()===p:(x.name||"").toLowerCase()===n)})}
-function review(rows){
-  if(!rows.length)return msg("Nothing found","No rows were found. Try a closer, brighter, straight-on photo.");
-  var dg=cur==="all"?groups[0].id:cur;
-  open('<h2 style="margin:0">Check what was read</h2><div class="meta">Fix anything wrong and untick rows you do not want. Columns: name, part #, qty. ⚠ means it is already in your inventory, so it is unticked.</div><label>Add to group</label><select id="sg">'+groups.map(function(g){return'<option value="'+g.id+'"'+(g.id===dg?' selected':'')+'>'+esc(g.name)+'</option>'}).join("")+'</select><div style="margin-top:10px">'+rows.map(function(r){var d=isDup(r,dg);return'<div class="sr"><input type="checkbox"'+(d?'':' checked')+'>'+(d?'<span title="Already in inventory">⚠</span>':'')+'<input class="n" value="'+esc(r.name)+'" placeholder="Name"><input class="p" value="'+esc(r.part)+'" placeholder="Part #"><input class="q" type="number" inputmode="numeric" value="'+r.qty+'"></div>'}).join("")+'</div><div class="btns"><button id="fx">Cancel</button><button class="pri" id="fs">Add selected</button></div>');
+function review(rows,fromMap){
+  if(!rows.length)return msg("Nothing found","No usable rows. Make sure a column is set to Name, and that the header row setting is right.");
+  var dg=cur==="all"?groups[0].id:cur,hasG=rows.some(function(r){return r.group});
+  open('<h2 style="margin:0">Check before adding</h2><div class="meta">Fix anything wrong and untick rows you do not want. ⚠ means it is already in that group, so it is unticked.'+(hasG?' Rows with a Group value go to that group (created if new); the rest go to the group below.':'')+'</div><label>Add to group</label><select id="sg">'+groups.map(function(g){return'<option value="'+g.id+'"'+(g.id===dg?' selected':'')+'>'+esc(g.name)+'</option>'}).join("")+'</select><div style="margin-top:10px">'+rows.map(function(r){
+    var d=isDup(r,r.group?(grpFind(r.group)||"__new"):dg);
+    var bits=[r.cat,r.loc,r.min?"low-stock alert "+r.min:"",r.group?"group: "+r.group:""].filter(Boolean).join(" · ");
+    return'<div class="sr"><input type="checkbox"'+(d?'':' checked')+'>'+(d?'<span title="Already in inventory">⚠</span>':'')+'<input class="n" value="'+esc(r.name)+'" placeholder="Name"><input class="p" value="'+esc(r.part)+'" placeholder="Part #"><input class="q" type="number" inputmode="numeric" value="'+r.qty+'"></div>'+(bits?'<div class="meta" style="margin:-4px 0 8px 26px">'+esc(bits)+'</div>':'');
+  }).join("")+'</div><div class="btns">'+(fromMap&&MS?'<button id="bk">Back</button>':'')+'<button id="fx">Cancel</button><button class="pri" id="fs">Add selected</button></div>');
   $("fx").onclick=close;
+  if($("bk"))$("bk").onclick=drawMap;
   $("fs").onclick=function(){
     var g=$("sg").value;
     document.querySelectorAll("#sheet .sr").forEach(function(row,n){
-      var f=row.querySelectorAll("input");
+      var f=row.querySelectorAll("input"),r0=rows[n];
       if(!f[0].checked)return;
       var nm=f[1].value.trim();if(!nm)return;
-      items.push({id:String(Date.now())+n,g:g,name:nm,part:f[2].value.trim(),cat:"",loc:"",qty:Math.max(0,parseInt(f[3].value)||0),min:0});
+      items.push({id:String(Date.now())+n,g:r0.group?gidByName(r0.group):g,name:nm,part:f[2].value.trim(),cat:r0.cat||"",loc:r0.loc||"",qty:Math.max(0,parseInt(f[3].value)||0),min:r0.min||0});
     });
     save();close();render();
   };
@@ -531,6 +652,8 @@ $("imp").onclick=function(){
 $("ask").onclick=openChat;
 $("scan").onclick=function(){$("sf").click()};
 $("sf").onchange=function(e){var f=e.target.files[0];e.target.value="";if(f)scan(f)};
+$("impf").onclick=function(){$("xf").click()};
+$("xf").onchange=function(e){var f=e.target.files[0];e.target.value="";if(f)importFile(f)};
 $("si").onclick=async function(){
   $("lm").textContent="Signing in…";
   var r=await sb.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value});
