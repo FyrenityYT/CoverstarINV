@@ -122,10 +122,10 @@ button.pri{background:var(--acc);color:#fff;font-weight:600}
   <div class="tools">
     <button id="copy">Copy as CSV</button>
     <button id="imp">Paste CSV import</button>
-    <button id="impf">📄 Import spreadsheet file (Excel / CSV)</button>
+    <button id="impf">📄 Import file (Excel, CSV or PDF)</button>
     <button id="scan">📷 Scan spreadsheet photo</button>
     <input type="file" id="sf" accept="image/*" hidden>
-    <input type="file" id="xf" accept=".xlsx,.xls,.xlsm,.ods,.csv,.tsv,.txt" hidden>
+    <input type="file" id="xf" hidden>
   </div>
   <p class="note"><span id="sm">Synced across your devices.</span> · <a href="#" id="so" style="color:var(--acc)">Sign out</a></p>
 </div>
@@ -261,10 +261,10 @@ function cleanGrid(rows){
   for(c=0;c<nc;c++)if(rows.some(function(r){return r[c]}))keep.push(c);
   return rows.map(function(r){return keep.map(function(c){return r[c]||""})});
 }
-function gridFromOCR(d){
+function gridFromOCR(d,gapF){
   var L=(d.lines||[]).filter(function(l){return l.words&&l.words.length});
   if(!L.length)return[];
-  var hs=L.map(function(l){return l.bbox.y1-l.bbox.y0}).sort(function(a,b){return a-b}),mh=hs[hs.length>>1]||20,gap=mh*1.3,cells=[];
+  var hs=L.map(function(l){return l.bbox.y1-l.bbox.y0}).sort(function(a,b){return a-b}),mh=hs[hs.length>>1]||20,gap=mh*(gapF||1.3),cells=[];
   L.forEach(function(l,ln){
     var cur=null;
     l.words.forEach(function(w){
@@ -321,7 +321,9 @@ function autoMap(g){
 }
 function buildRows(sh){
   var rows=[];
+  var hk=sh.hr>=0?sh.grid[sh.hr].join("|").toLowerCase():null;
   sh.grid.slice(sh.hr+1).forEach(function(r){
+    if(hk&&r.join("|").toLowerCase()===hk)return;
     var o={name:"",part:"",cat:"",loc:"",qty:0,min:0,group:""};
     sh.map.forEach(function(f,c){
       if(!f)return;
@@ -368,30 +370,113 @@ function drawMap(){
     review(buildRows(sh),true);
   };
 }
-function scan(file){
-  var dead=false,w=null;
-  open('<h2 style="margin:0">Reading photo…</h2><div class="meta" id="sp">Loading text reader…</div><div class="btns"><button id="fx">Cancel</button></div>');
-  $("fx").onclick=function(){dead=true;close()};
-  loadOCR().then(function(){return shrink(file,2400)}).then(function(cv){
-    return Tesseract.createWorker("eng",1,{logger:function(m){var e=$("sp");if(!dead&&e&&m.status==="recognizing text")e.textContent="Reading… "+Math.round(m.progress*100)+"%"}}).then(function(wk){
-      w=wk;
-      return wk.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"}).then(function(){return wk.recognize(cv)});
-    });
-  }).then(function(r){
-    try{w&&w.terminate()}catch(e){}
-    if(dead)return;
-    mapScreen([{name:"Photo",grid:gridFromOCR(r.data)}],"Read from the photo, so check the sample values and fix any column that looks wrong.");
-  }).catch(function(e){try{w&&w.terminate()}catch(x){}if(!dead)msg("Scan failed",esc(e.message||e))});
+async function ocrGrid(src,onp){
+  await loadOCR();
+  var cv=(src instanceof Blob)?await shrink(src,2400):src;
+  var wk=await Tesseract.createWorker("eng",1,{logger:function(m){if(onp&&m.status==="recognizing text")onp(Math.round(m.progress*100))}});
+  try{
+    await wk.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"});
+    var r=await wk.recognize(cv);
+    return gridFromOCR(r.data);
+  }finally{try{wk.terminate()}catch(e){}}
 }
-function importFile(file){
+async function aiGrid(dataUrl){
+  var r=await sb.functions.invoke("ask-assistant",{body:{image:dataUrl}});
+  if(r.error)throw new Error(await fnErr(r.error));
+  var rows=(r.data&&r.data.rows)||[];
+  var g=cleanGrid(rows);
+  if(!g.length)throw new Error("The AI found no table in the image.");
+  return g;
+}
+function setSp(t){var e=$("sp");if(e)e.textContent=t}
+async function scan(file){
   var dead=false;
-  open('<h2 style="margin:0">Reading file…</h2><div class="meta">One moment…</div><div class="btns"><button id="fx">Cancel</button></div>');
+  open('<h2 style="margin:0">Reading photo…</h2><div class="meta" id="sp">Reading the table with AI…</div><div class="btns"><button id="fx">Cancel</button></div>');
   $("fx").onclick=function(){dead=true;close()};
-  loadXLSX().then(function(){return file.arrayBuffer()}).then(function(buf){
-    var wb=XLSX.read(buf,{type:"array"});
+  try{
+    var url=await shrink(file,2000,.8),grid,note;
+    try{
+      grid=await aiGrid(url);
+      note="Read from the photo with AI. Check the sample values and fix any column that looks wrong.";
+    }catch(e){
+      var em=String(e.message||e).slice(0,140);
+      setSp("AI reading unavailable. Using the basic text reader…");
+      grid=await ocrGrid(file,function(p){setSp("Reading… "+p+"%")});
+      note="The AI reader wasn\u2019t available ("+em+"), so this used the basic text reader, which is less accurate.";
+    }
+    if(!dead)mapScreen([{name:"Photo",grid:grid}],note);
+  }catch(e){if(!dead)msg("Scan failed",esc(e.message||e))}
+}
+function loadPDF(){
+  return new Promise(function(ok,no){
+    if(window.pdfjsLib)return ok();
+    var base="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/",sc=document.createElement("script");
+    sc.src=base+"pdf.min.js";
+    sc.onload=function(){
+      fetch(base+"pdf.worker.min.js").then(function(r){return r.text()}).then(function(t){
+        pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([t],{type:"text/javascript"}));ok();
+      }).catch(function(){pdfjsLib.GlobalWorkerOptions.workerSrc=base+"pdf.worker.min.js";ok()});
+    };
+    sc.onerror=function(){no(new Error("Could not load the PDF reader. Check your connection."))};
+    document.head.appendChild(sc);
+  });
+}
+function pdfLines(items,off,out){
+  var its=items.filter(function(it){return it.str&&it.str.trim()}).map(function(it){
+    var h=it.height||Math.abs(it.transform[3])||10;
+    return{t:it.str.trim(),x0:it.transform[4],x1:it.transform[4]+(it.width||0),y:off-it.transform[5],h:h};
+  }).sort(function(a,b){return a.y-b.y||a.x0-b.x0});
+  var cur=null;
+  its.forEach(function(it){
+    if(cur&&Math.abs(it.y-cur.y)<=Math.max(2,it.h*.5))cur.w.push(it);
+    else{cur={y:it.y,h:it.h,w:[it]};out.push(cur)}
+  });
+}
+function pdfToOCR(lines){
+  return{lines:lines.map(function(l){
+    var w=l.w.sort(function(a,b){return a.x0-b.x0}).map(function(i){return{text:i.t,bbox:{x0:i.x0,x1:i.x1,y0:i.y-i.h,y1:i.y}}});
+    return{bbox:{x0:w[0].bbox.x0,x1:w[w.length-1].bbox.x1,y0:l.y-l.h,y1:l.y},words:w};
+  })};
+}
+async function pdfGrid(file){
+  await loadPDF();
+  var pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,lines=[],n=Math.min(pdf.numPages,30),i,pg;
+  for(i=1;i<=n;i++){
+    pg=await pdf.getPage(i);
+    pdfLines((await pg.getTextContent()).items,i*100000,lines);
+  }
+  var g=lines.length>=2?gridFromOCR(pdfToOCR(lines),.45):[];
+  if(g.length>=2&&g[0].length>=2)return{grid:g,note:"Read from the PDF\u2019s text."};
+  // scanned PDF: render pages and read them as images
+  var all=[],note="This PDF has no text, so it was read as images.";
+  for(i=1;i<=Math.min(pdf.numPages,3);i++){
+    pg=await pdf.getPage(i);
+    var v1=pg.getViewport({scale:1}),sc=Math.min(2.5,2000/Math.max(v1.width,v1.height)),vp=pg.getViewport({scale:sc}),cv=document.createElement("canvas");
+    cv.width=vp.width;cv.height=vp.height;
+    await pg.render({canvasContext:cv.getContext("2d"),viewport:vp}).promise;
+    var pg_g;
+    try{pg_g=await aiGrid(cv.toDataURL("image/jpeg",.8))}catch(e){pg_g=await ocrGrid(cv);note="This PDF has no text and the AI reader wasn\u2019t available, so it used the basic text reader (less accurate)."}
+    all=all.concat(pg_g);
+  }
+  return{grid:cleanGrid(all),note:note+(pdf.numPages>3?" Only the first 3 pages were read.":"")};
+}
+async function importFile(file){
+  var dead=false,nm=(file.name||"").toLowerCase();
+  open('<h2 style="margin:0">Reading file…</h2><div class="meta" id="sp">One moment…</div><div class="btns"><button id="fx">Cancel</button></div>');
+  $("fx").onclick=function(){dead=true;close()};
+  try{
+    if(/\.pdf$/.test(nm)||file.type==="application/pdf"){
+      setSp("Reading the PDF…");
+      var r=await pdfGrid(file);
+      if(!dead)mapScreen([{name:"PDF",grid:r.grid}],r.note);
+      return;
+    }
+    if(/\.(jpe?g|png|webp|heic|heif|gif)$/.test(nm)||/^image\//.test(file.type)){dead=true;return scan(file)}
+    await loadXLSX();
+    var wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
     var sheets=wb.SheetNames.map(function(n){return{name:n,grid:cleanGrid(XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:""}))}});
     if(!dead)mapScreen(sheets,"");
-  }).catch(function(e){if(!dead)msg("Import failed",esc(e.message||e))});
+  }catch(e){if(!dead)msg("Import failed",esc(e.message||e)+" If this is a spreadsheet, try saving it as .xlsx or .csv and importing again.")}
 }
 function isDup(r,g){var p=(r.part||"").toLowerCase(),n=(r.name||"").toLowerCase();return items.some(function(x){return x.g===g&&(p?(x.part||"").toLowerCase()===p:(x.name||"").toLowerCase()===n)})}
 function review(rows,fromMap){
