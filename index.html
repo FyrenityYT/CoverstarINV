@@ -174,9 +174,10 @@ function form(id){
   '<label>Category</label><input id="fc" value="'+esc(i.cat)+'" placeholder="Motors, Sensors, Wiring…">'+
   '<label>Location (shelf, bin, truck)</label><input id="fl" value="'+esc(i.loc)+'">'+
   '<div class="row" style="margin:0"><div><label>Quantity</label><input id="fq" type="number" inputmode="numeric" value="'+i.qty+'"></div><div><label>Low-stock alert at</label><input id="fm" type="number" inputmode="numeric" value="'+i.min+'"></div></div>'+
-  '<div class="btns">'+(id?'<button class="del" id="fd">Delete</button>':'')+'<button id="fx">Cancel</button><button class="pri" id="fs">Save</button></div>');
+  '<div class="badge" id="dw" style="display:none;margin-top:10px;font-size:.85rem"></div><div class="btns">'+(id?'<button class="del" id="fd">Delete</button>':'')+'<button id="fx">Cancel</button><button class="pri" id="fs">Save</button></div>');
   $("fx").onclick=close;
-  var img=i.img||"",fi=$("fimg"),fr=$("frm");
+  var img=i.img||"",fi=$("fimg"),fr=$("frm"),dupOK=false;
+  $("fp").oninput=function(){dupOK=false;$("dw").style.display="none";$("fs").textContent="Save"};
   function pimg(){if(img)fi.src=img;fi.className=img?"show":"";fr.style.display=img?"":"none"}
   pimg();
   function got(e){var f=e.target.files[0];e.target.value="";if(!f)return;shrink(f,280,.6).then(function(d){img=d;pimg()}).catch(function(){alert("Couldn't read that photo.")})}
@@ -187,6 +188,8 @@ function form(id){
   if(id)$("fd").onclick=function(){if(!delArm){delArm=true;this.textContent="Tap again to delete";this.classList.add("sure");return}items=items.filter(function(x){return x.id!==id});save();close();render()};
   $("fs").onclick=function(){
     var n=$("fn").value.trim();if(!n){$("fn").focus();return}
+    var pn=$("fp").value.trim().toLowerCase(),dup=pn&&items.filter(function(x){return x.id!==id&&(x.part||"").toLowerCase()===pn})[0];
+    if(dup&&!dupOK){dupOK=true;var w=$("dw");w.textContent="⚠ Part # already used by “"+dup.name+"” ("+gname(dup.g)+"). Tap again to save it anyway.";w.style.display="block";this.textContent="Save anyway";return}
     var o={id:id||String(Date.now()),name:n,g:$("fg").value,part:$("fp").value.trim(),cat:$("fc").value.trim(),loc:$("fl").value.trim(),qty:Math.max(0,parseInt($("fq").value)||0),min:Math.max(0,parseInt($("fm").value)||0)};if(img)o.img=img;
     if(id)items=items.map(function(x){return x.id===id?o:x});else items.push(o);
     save();close();render();
@@ -224,10 +227,11 @@ function scan(file){
     return Tesseract.recognize(cv,"eng",{logger:function(m){var e=$("sp");if(!dead&&e&&m.status==="recognizing text")e.textContent="Reading… "+Math.round(m.progress*100)+"%"}});
   }).then(function(r){if(!dead)review(parseScan(r.data.text))}).catch(function(e){if(!dead)msg("Scan failed",esc(e.message||e))});
 }
+function isDup(r){var p=(r.part||"").toLowerCase(),n=(r.name||"").toLowerCase();return items.some(function(x){return p?(x.part||"").toLowerCase()===p:(x.name||"").toLowerCase()===n})}
 function review(rows){
   if(!rows.length)return msg("Nothing found","No rows were found. Try a closer, brighter, straight-on photo.");
   var dg=cur==="all"?groups[0].id:cur;
-  open('<h2 style="margin:0">Check what was read</h2><div class="meta">Fix anything wrong and untick rows you do not want. Columns: name, part #, qty.</div><label>Add to group</label><select id="sg">'+groups.map(function(g){return'<option value="'+g.id+'"'+(g.id===dg?' selected':'')+'>'+esc(g.name)+'</option>'}).join("")+'</select><div style="margin-top:10px">'+rows.map(function(r){return'<div class="sr"><input type="checkbox" checked><input class="n" value="'+esc(r.name)+'" placeholder="Name"><input class="p" value="'+esc(r.part)+'" placeholder="Part #"><input class="q" type="number" inputmode="numeric" value="'+r.qty+'"></div>'}).join("")+'</div><div class="btns"><button id="fx">Cancel</button><button class="pri" id="fs">Add selected</button></div>');
+  open('<h2 style="margin:0">Check what was read</h2><div class="meta">Fix anything wrong and untick rows you do not want. Columns: name, part #, qty. ⚠ means it is already in your inventory, so it is unticked.</div><label>Add to group</label><select id="sg">'+groups.map(function(g){return'<option value="'+g.id+'"'+(g.id===dg?' selected':'')+'>'+esc(g.name)+'</option>'}).join("")+'</select><div style="margin-top:10px">'+rows.map(function(r){var d=isDup(r);return'<div class="sr"><input type="checkbox"'+(d?'':' checked')+'>'+(d?'<span title="Already in inventory">⚠</span>':'')+'<input class="n" value="'+esc(r.name)+'" placeholder="Name"><input class="p" value="'+esc(r.part)+'" placeholder="Part #"><input class="q" type="number" inputmode="numeric" value="'+r.qty+'"></div>'}).join("")+'</div><div class="btns"><button id="fx">Cancel</button><button class="pri" id="fs">Add selected</button></div>');
   $("fx").onclick=close;
   $("fs").onclick=function(){
     var g=$("sg").value;
