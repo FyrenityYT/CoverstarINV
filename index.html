@@ -295,7 +295,7 @@ function review(rows){
   };
 }
 var chat=[],busy=false;
-function invText(){return items.map(function(i){return[i.name,i.part,i.cat,i.loc,i.qty,i.min,gname(i.g),"id:"+i.id].join(" | ")}).join("\n")}
+function invText(){return items.map(function(i){return[i.id,i.name,i.part||"",i.cat||"",i.loc||"",i.qty,i.min||0,gname(i.g)].join("|")}).join("\n").slice(0,40000)}
 function grp(n){n=String(n||"").trim().toLowerCase();var g=groups.filter(function(x){return x.name.toLowerCase()===n})[0];return g?g.id:(cur!=="all"?cur:groups[0].id)}
 var LBL={name:"name",part:"part #",cat:"category",loc:"location"};
 function actInfo(a){
@@ -399,7 +399,7 @@ async function askAI(){
   try{
     var s=await sb.auth.getSession();
     if(!s.data.session)throw new Error("You are signed out. Reload and sign in again.");
-    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.slice(-20).map(function(m){return{role:m.role,content:m.content}}),inventory:invText()}});
+    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.slice(-8).map(function(m){return{role:m.role,content:m.content}}),inventory:invText()}});
     if(r.error)throw new Error(await fnErr(r.error));
     var d=r.data||{};
     var am={role:"assistant",content:d.reply||(d.actions&&d.actions.length?"Here is what I would change:":"No answer."),acts:(d.actions&&d.actions.length)?d.actions:null};
