@@ -87,6 +87,14 @@ button.pri{background:var(--acc);color:#fff;font-weight:600}
 #cl{max-height:45vh;overflow:auto;margin:12px 0}
 .msg{padding:10px 14px;border-radius:18px;margin:6px 0;max-width:88%;white-space:pre-wrap;background:var(--card)}
 .msg.u{background:var(--acc);color:#fff;margin-left:auto}
+.rec{background:var(--warn)!important;color:#fff!important}
+.acts{background:var(--card);border:1.5px solid var(--acc);border-radius:16px;padding:12px 14px;margin:6px 0;max-width:94%}
+.acts b{display:block;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin-bottom:6px}
+.acts .ai{padding:5px 0;border-bottom:.5px solid var(--line);font-size:.95rem}
+.acts .ai:last-of-type{border-bottom:0}
+.acts .ai.bad{color:var(--warn)}
+.acts .btns{margin-top:10px}.acts .btns button{padding:10px}
+.acts .st{margin-top:8px;font-size:.85rem;color:var(--mute)}
 </style>
 </head>
 <body>
@@ -287,27 +295,138 @@ function review(rows){
   };
 }
 var chat=[],busy=false;
-function invText(){return items.map(function(i){return[i.name,i.part,i.cat,i.loc,i.qty,i.min,gname(i.g)].join(" | ")}).join("\n")}
+function invText(){return items.map(function(i){return[i.name,i.part,i.cat,i.loc,i.qty,i.min,gname(i.g),"id:"+i.id].join(" | ")}).join("\n")}
+function grp(n){n=String(n||"").trim().toLowerCase();var g=groups.filter(function(x){return x.name.toLowerCase()===n})[0];return g?g.id:(cur!=="all"?cur:groups[0].id)}
+var LBL={name:"name",part:"part #",cat:"category",loc:"location"};
+function actInfo(a){
+  var t=a.type,it=a.id?items.filter(function(x){return x.id===String(a.id)})[0]:null;
+  if(t==="add_part"){var n=String(a.name||"").trim();return n?{ok:1,t:"Add \u201c"+n+"\u201d"+(a.part?" ("+a.part+")":"")+", qty "+(Math.max(0,parseInt(a.qty))||0)+", group "+gname(grp(a.group))}:{ok:0,t:"Add part: no name given"}}
+  if(!it)return{ok:0,t:"Could not find that item in your list"};
+  if(t==="adjust_qty"){var c=parseInt(a.change);return isNaN(c)?{ok:0,t:"Invalid quantity change"}:{ok:1,t:it.name+": qty "+it.qty+" \u2192 "+Math.max(0,it.qty+c)}}
+  if(t==="set_qty"){var q=parseInt(a.qty);return isNaN(q)?{ok:0,t:"Invalid quantity"}:{ok:1,t:it.name+": qty "+it.qty+" \u2192 "+Math.max(0,q)}}
+  if(t==="update_part"){
+    var ch=[];
+    ["name","part","cat","loc"].forEach(function(k){if(a[k]!=null&&String(a[k]).trim()!==(it[k]||""))ch.push(LBL[k]+" \u201c"+(it[k]||"")+"\u201d \u2192 \u201c"+String(a[k]).trim()+"\u201d")});
+    if(a.min!=null&&!isNaN(parseInt(a.min))&&parseInt(a.min)!==it.min)ch.push("low-stock alert "+it.min+" \u2192 "+Math.max(0,parseInt(a.min)));
+    return ch.length?{ok:1,t:it.name+": "+ch.join(", ")}:{ok:0,t:it.name+": nothing to change"};
+  }
+  return{ok:0,t:"Unsupported change"};
+}
+function applyAct(a,n){
+  var t=a.type,it=a.id?items.filter(function(x){return x.id===String(a.id)})[0]:null;
+  if(t==="add_part"){items.push({id:String(Date.now())+n,g:grp(a.group),name:String(a.name).trim(),part:String(a.part||"").trim(),cat:String(a.cat||"").trim(),loc:String(a.loc||"").trim(),qty:Math.max(0,parseInt(a.qty)||0),min:Math.max(0,parseInt(a.min)||0)});return}
+  if(!it)return;
+  if(t==="adjust_qty")it.qty=Math.max(0,it.qty+parseInt(a.change));
+  else if(t==="set_qty")it.qty=Math.max(0,parseInt(a.qty));
+  else if(t==="update_part"){
+    ["name","part","cat","loc"].forEach(function(k){if(a[k]!=null&&(k!=="name"||String(a[k]).trim()))it[k]=String(a[k]).trim()});
+    if(a.min!=null&&!isNaN(parseInt(a.min)))it.min=Math.max(0,parseInt(a.min));
+  }
+}
 function drawChat(wait){
   var el=$("cl");if(!el)return;
-  el.innerHTML=(chat.length||wait)?chat.map(function(m){return'<div class="msg '+(m.role==="user"?"u":"a")+'">'+esc(m.content)+'</div>'}).join("")+(wait?'<div class="msg a">Thinking…</div>':''):'<div class="empty" style="padding:24px 0">Try: “What is low on stock?”</div>';
+  var h=chat.map(function(m,k){
+    var o='<div class="msg '+(m.role==="user"?"u":"a")+'">'+esc(m.content)+'</div>';
+    if(m.acts&&m.acts.length){
+      var infos=m.acts.map(actInfo),good=infos.filter(function(x){return x.ok}).length;
+      o+='<div class="acts"><b>Proposed changes</b>'+infos.map(function(x){return'<div class="ai'+(x.ok?'':' bad')+'">'+(x.ok?'':'\u26a0 ')+esc(x.t)+'</div>'}).join("");
+      if(m.state==="applied")o+='<div class="st">\u2713 Applied</div>';
+      else if(m.state==="dismissed")o+='<div class="st">Dismissed</div>';
+      else o+='<div class="btns">'+(good?'<button class="pri" data-ap="'+k+'">Apply'+(good>1?' '+good+' changes':'')+'</button>':'')+'<button data-dis="'+k+'">Dismiss</button></div>';
+      o+='</div>';
+    }
+    return o;
+  }).join("");
+  if(wait)h+='<div class="msg a">Thinking\u2026</div>';
+  el.innerHTML=h||'<div class="empty" style="padding:24px 0">Try: \u201cWhat is low on stock?\u201d or \u201cI used 3 of the 10mm bolts\u201d</div>';
   el.scrollTop=el.scrollHeight;
+}
+async function fnErr(err){
+  var m=err.message;
+  try{var c=err.context;if(c&&c.text){var raw=await c.text();try{var j=JSON.parse(raw);m=j.error||j.message||raw}catch(e){m=raw||m}}}catch(e){}
+  return m;
+}
+var rec=null,recStream=null,recTimer=null,speakOn=false;
+try{speakOn=localStorage.getItem("inv:speak")==="1"}catch(e){}
+function primeTTS(){try{if(window.speechSynthesis){var u=new SpeechSynthesisUtterance("");u.volume=0;speechSynthesis.speak(u)}}catch(e){}}
+function say(t){if(!speakOn||!window.speechSynthesis||!t)return;try{speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(t);u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
+function b64(blob){return new Promise(function(res,rej){var f=new FileReader();f.onload=function(){res(String(f.result).split(",")[1])};f.onerror=rej;f.readAsDataURL(blob)})}
+function micUI(on){var b=$("cm");if(!b)return;b.textContent=on?"\u23f9":"\uD83C\uDFA4";b.classList.toggle("rec",!!on)}
+function stopMic(){if(rec&&rec.state==="recording")rec.stop()}
+async function toggleMic(){
+  var btn=$("cm");if(!btn||busy)return;
+  if(rec){stopMic();return}
+  primeTTS();
+  if(!navigator.mediaDevices||!window.MediaRecorder){chat.push({role:"assistant",content:"\u26a0 Voice recording isn\u2019t supported in this browser."});drawChat();return}
+  try{recStream=await navigator.mediaDevices.getUserMedia({audio:true})}
+  catch(e){chat.push({role:"assistant",content:"\u26a0 Microphone blocked. Allow microphone access for this page in your browser settings."});drawChat();return}
+  var types=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"],mt=types.filter(function(t){return MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t)})[0]||"",chunks=[];
+  var r=mt?new MediaRecorder(recStream,{mimeType:mt}):new MediaRecorder(recStream),st=recStream;
+  rec=r;
+  r.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
+  r.onstop=function(){
+    clearTimeout(recTimer);rec=null;st.getTracks().forEach(function(t){t.stop()});micUI(false);
+    var type=r.mimeType||mt||"audio/webm",blob=new Blob(chunks,{type:type});
+    if(!$("ci"))return;
+    if(blob.size<1500){chat.push({role:"assistant",content:"\u26a0 That was too short. Tap the mic, speak, then tap again to stop."});drawChat();return}
+    transcribe(blob,type);
+  };
+  r.start();micUI(true);
+  recTimer=setTimeout(stopMic,30000);
+}
+async function transcribe(blob,type){
+  var btn=$("cm"),inp=$("ci");if(!btn||!inp)return;
+  busy=true;btn.disabled=true;btn.textContent="\u2026";inp.placeholder="Transcribing\u2026";
+  var text="";
+  try{
+    var audio=await b64(blob);
+    var r=await sb.functions.invoke("ask-assistant",{body:{audio:audio,mime:type,hint:items.map(function(i){return i.name}).join(", ").slice(0,500)}});
+    if(r.error)throw new Error(await fnErr(r.error));
+    text=((r.data&&r.data.text)||"").trim();
+    if(!text)throw new Error("Didn\u2019t catch that. Try again a bit closer to the mic.");
+  }catch(e){chat.push({role:"assistant",content:"\u26a0 "+(e.message||e)})}
+  busy=false;
+  var b2=$("cm"),i2=$("ci");
+  if(b2){b2.disabled=false;micUI(false)}
+  if(i2)i2.placeholder="Ask a question";
+  if(text&&i2){i2.value=text;askAI()}else drawChat();
 }
 async function askAI(){
   var inp=$("ci");if(!inp)return;
   var t=inp.value.trim();if(!t||busy)return;
+  chat=chat.filter(function(m){return m.content.indexOf("\u26a0")!==0});
   chat.push({role:"user",content:t});inp.value="";busy=true;drawChat(true);
   try{
-    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.filter(function(m){return m.content.indexOf("⚠")!==0}),inventory:invText()}});
-    if(r.error){var m=r.error.message;try{var j=await r.error.context.json();if(j&&j.error)m=j.error}catch(e){}throw new Error(m)}
-    chat.push({role:"assistant",content:(r.data&&r.data.reply)||"No answer."});
-  }catch(e){chat.push({role:"assistant",content:"⚠ "+(e.message||e)})}
+    var s=await sb.auth.getSession();
+    if(!s.data.session)throw new Error("You are signed out. Reload and sign in again.");
+    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.slice(-20).map(function(m){return{role:m.role,content:m.content}}),inventory:invText()}});
+    if(r.error)throw new Error(await fnErr(r.error));
+    var d=r.data||{};
+    var am={role:"assistant",content:d.reply||(d.actions&&d.actions.length?"Here is what I would change:":"No answer."),acts:(d.actions&&d.actions.length)?d.actions:null};
+    chat.push(am);
+    say(am.content+(am.acts?". "+am.acts.map(function(a){var x=actInfo(a);return x.ok?x.t:""}).filter(Boolean).join(". "):""));
+  }catch(e){
+    chat.push({role:"assistant",content:"\u26a0 "+(e.message||e)});
+  }
   busy=false;drawChat();
 }
 function openChat(){
-  open('<h2 style="margin:0">Assistant</h2><div class="meta">Ask about your parts. It only reads your list and can be wrong, so double-check before ordering.</div><div id="cl"></div><div class="grow"><input id="ci" placeholder="Ask a question"><button class="pri" id="cs">Send</button></div><div class="btns"><button id="fx">Close</button></div>');
-  $("fx").onclick=close;$("cs").onclick=askAI;
+  open('<h2 style="margin:0">Assistant</h2><div class="meta">Ask about your parts, or tell it what changed. It never edits anything until you tap Apply. It can be wrong, so double-check before ordering.</div><div id="cl"></div><div class="grow"><input id="ci" placeholder="Ask a question"><button id="cm" title="Speak">\uD83C\uDFA4</button><button class="pri" id="cs">Send</button></div><div class="btns"><button id="ct"></button><button id="fx">Close</button></div>');
+  $("fx").onclick=function(){stopMic();try{speechSynthesis.cancel()}catch(e){}close()};$("cs").onclick=function(){primeTTS();askAI()};
+  $("cm").onclick=toggleMic;
+  function ctl(){$("ct").textContent=speakOn?"\uD83D\uDD0A Reading answers: On":"\uD83D\uDD07 Reading answers: Off"}
+  ctl();
+  $("ct").onclick=function(){speakOn=!speakOn;try{localStorage.setItem("inv:speak",speakOn?"1":"0")}catch(e){}if(speakOn)primeTTS();else{try{speechSynthesis.cancel()}catch(e){}}ctl()};
   $("ci").onkeydown=function(e){if(e.key==="Enter")askAI()};
+  $("cl").onclick=function(e){
+    var ap=e.target.closest("[data-ap]"),ds=e.target.closest("[data-dis]");
+    if(ap){
+      var m=chat[+ap.dataset.ap];if(!m||m.state)return;
+      m.state="applied";
+      m.acts.forEach(function(a,n){if(actInfo(a).ok)applyAct(a,n)});
+      save();render();drawChat();
+    }else if(ds){var m2=chat[+ds.dataset.dis];if(m2&&!m2.state){m2.state="dismissed";drawChat()}}
+  };
   drawChat();
 }
 function csv(){
