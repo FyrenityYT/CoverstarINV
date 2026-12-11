@@ -47,6 +47,9 @@ button.on{border-color:var(--acc);color:var(--acc)}
 .del.sure{background:var(--warn);color:#fff;border-color:var(--warn)}
 .tabs{display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:2px}.tabs button{flex:0 0 auto;white-space:nowrap}.tabs small{color:var(--mute)}.grow{display:flex;gap:8px;margin-top:8px}.grow input{flex:1}.grow button{flex:0 0 auto}
 .note{color:var(--mute);font-size:.78rem;margin-top:14px;text-align:center}
+.th{width:48px;height:48px;border-radius:8px;object-fit:cover;flex:0 0 auto;background:var(--line);cursor:pointer}
+.ph{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}.ph img{width:100%;max-height:200px;object-fit:contain;border-radius:8px;border:1px solid var(--line);display:none}.ph img.show{display:block}
+.sr{display:flex;gap:6px;align-items:center;margin-bottom:6px}.sr input[type=checkbox]{width:auto;flex:0 0 auto}.sr .n{flex:2;min-width:0}.sr .p{flex:1;min-width:0}.sr .q{flex:0 0 64px}
 </style>
 </head>
 <body>
@@ -72,6 +75,8 @@ button.on{border-color:var(--acc);color:var(--acc)}
   <div class="row" style="margin-top:14px">
     <button id="copy">Copy as CSV</button>
     <button id="imp">Paste CSV import</button>
+    <button id="scan">📷 Scan spreadsheet photo</button>
+    <input type="file" id="sf" accept="image/*" hidden>
   </div>
   <p class="note"><span id="sm">Synced across your devices.</span> · <a href="#" id="so" style="color:var(--acc)">Sign out</a></p>
 </div>
@@ -81,7 +86,7 @@ button.on{border-color:var(--acc);color:var(--acc)}
 
 <script>
 (function(){
-var SUPABASE_URL="https://ylzwdmsyjsowoqufrogu.supabase.co",SUPABASE_KEY="sb_publishable_SuA7jVmu4CKZNQYAJvESqA_3ZqKhbNE";
+var SUPABASE_URL="PASTE_PROJECT_URL_HERE",SUPABASE_KEY="PASTE_ANON_KEY_HERE";
 var sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 var KEY="inv:v1",GK="inv:groups:v1",items=[],groups=[],cur="all",filter="all",delArm=false,snap={p:{},g:{}},pushing=false,ch=null,tm=null;
 function loadLocal(){
@@ -156,14 +161,14 @@ function render(){renderTabs();
   $("sUnits").textContent=gi().reduce(function(s,i){return s+i.qty},0);
   $("sLow").textContent=gi().filter(isLow).length;
   $("list").innerHTML=shown.length?shown.map(function(i){
-    return'<div class="item'+(isLow(i)?' low':'')+'" data-id="'+i.id+'"><div class="info" data-edit="'+i.id+'"><div class="nm">'+esc(i.name)+'</div><div class="meta">'+(cur==="all"?[gname(i.g)]:[]).concat([i.part,i.cat,i.loc]).filter(Boolean).map(esc).join(" · ")+(i.min?' · min '+i.min:'')+'</div>'+(isLow(i)?'<div class="badge">LOW STOCK</div>':'')+'</div><div class="qty"><button data-d="-1" data-id="'+i.id+'">−</button><b>'+i.qty+'</b><button data-d="1" data-id="'+i.id+'">+</button></div></div>';
+    return'<div class="item'+(isLow(i)?' low':'')+'" data-id="'+i.id+'">'+(i.img?'<img class="th" src="'+i.img+'" alt="" data-edit="'+i.id+'">':'')+'<div class="info" data-edit="'+i.id+'"><div class="nm">'+esc(i.name)+'</div><div class="meta">'+(cur==="all"?[gname(i.g)]:[]).concat([i.part,i.cat,i.loc]).filter(Boolean).map(esc).join(" · ")+(i.min?' · min '+i.min:'')+'</div>'+(isLow(i)?'<div class="badge">LOW STOCK</div>':'')+'</div><div class="qty"><button data-d="-1" data-id="'+i.id+'">−</button><b>'+i.qty+'</b><button data-d="1" data-id="'+i.id+'">+</button></div></div>';
   }).join(""):'<div class="empty">'+(items.length?'No matches.':'No parts yet. Tap “Add part” to start.')+'</div>';
 }
 function open(html){$("sheet").innerHTML=html;$("ov").classList.add("show")}
 function close(){$("ov").classList.remove("show");delArm=false}
 function form(id){
   var i=items.filter(function(x){return x.id===id})[0]||{name:"",part:"",cat:"",qty:0,min:0,loc:"",g:(cur==="all"?groups[0].id:cur)};
-  open('<h2 style="margin:0">'+(id?'Edit part':'Add part')+'</h2>'+
+  open('<h2 style="margin:0">'+(id?'Edit part':'Add part')+'</h2>'+'<div class="ph"><img id="fimg" alt=""><button type="button" id="fcam">📷 Take photo</button><button type="button" id="fpick">🖼 Choose</button><button type="button" id="frm" style="display:none">Remove</button></div><input type="file" id="ff1" accept="image/*" capture="environment" hidden><input type="file" id="ff2" accept="image/*" hidden>'+
   '<label>Group</label><select id="fg">'+groups.map(function(g){return'<option value="'+g.id+'"'+(g.id===i.g?' selected':'')+'>'+esc(g.name)+'</option>'}).join("")+'</select>'+'<label>Name</label><input id="fn" value="'+esc(i.name)+'">'+
   '<label>Part / SKU #</label><input id="fp" value="'+esc(i.part)+'">'+
   '<label>Category</label><input id="fc" value="'+esc(i.cat)+'" placeholder="Motors, Sensors, Wiring…">'+
@@ -171,11 +176,67 @@ function form(id){
   '<div class="row" style="margin:0"><div><label>Quantity</label><input id="fq" type="number" inputmode="numeric" value="'+i.qty+'"></div><div><label>Low-stock alert at</label><input id="fm" type="number" inputmode="numeric" value="'+i.min+'"></div></div>'+
   '<div class="btns">'+(id?'<button class="del" id="fd">Delete</button>':'')+'<button id="fx">Cancel</button><button class="pri" id="fs">Save</button></div>');
   $("fx").onclick=close;
+  var img=i.img||"",fi=$("fimg"),fr=$("frm");
+  function pimg(){if(img)fi.src=img;fi.className=img?"show":"";fr.style.display=img?"":"none"}
+  pimg();
+  function got(e){var f=e.target.files[0];e.target.value="";if(!f)return;shrink(f,280,.6).then(function(d){img=d;pimg()}).catch(function(){alert("Couldn't read that photo.")})}
+  $("ff1").onchange=got;$("ff2").onchange=got;
+  $("fcam").onclick=function(){$("ff1").click()};
+  $("fpick").onclick=function(){$("ff2").click()};
+  fr.onclick=function(){img="";pimg()};
   if(id)$("fd").onclick=function(){if(!delArm){delArm=true;this.textContent="Tap again to delete";this.classList.add("sure");return}items=items.filter(function(x){return x.id!==id});save();close();render()};
   $("fs").onclick=function(){
     var n=$("fn").value.trim();if(!n){$("fn").focus();return}
-    var o={id:id||String(Date.now()),name:n,g:$("fg").value,part:$("fp").value.trim(),cat:$("fc").value.trim(),loc:$("fl").value.trim(),qty:Math.max(0,parseInt($("fq").value)||0),min:Math.max(0,parseInt($("fm").value)||0)};
+    var o={id:id||String(Date.now()),name:n,g:$("fg").value,part:$("fp").value.trim(),cat:$("fc").value.trim(),loc:$("fl").value.trim(),qty:Math.max(0,parseInt($("fq").value)||0),min:Math.max(0,parseInt($("fm").value)||0)};if(img)o.img=img;
     if(id)items=items.map(function(x){return x.id===id?o:x});else items.push(o);
+    save();close();render();
+  };
+}
+function shrink(file,max,q){return new Promise(function(res,rej){var im=new Image(),u=URL.createObjectURL(file);im.onload=function(){var s=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(q?c.toDataURL("image/jpeg",q):c)};im.onerror=function(){rej(new Error("Could not read that image."))};im.src=u})}
+function loadOCR(){return new Promise(function(ok,no){if(window.Tesseract)return ok();var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";s.onload=ok;s.onerror=function(){no(new Error("Could not load the text reader. Check your connection."))};document.head.appendChild(s)})}
+function parseScan(t){
+  var out=[];
+  t.split(/\r?\n/).forEach(function(l){
+    l=l.trim();if(l.length<3)return;
+    var c=l.split(/\t|\s{2,}|\|/).map(function(x){return x.trim()}).filter(Boolean),nm="",pt="",q=0;
+    if(c.length>=2){
+      var last=c[c.length-1];
+      if(/^\d+$/.test(last)){q=parseInt(last);c.pop()}
+      nm=c[0];pt=c.slice(1).join(" ");
+    }else{
+      var m=l.match(/^(.*?)\s+(\d+)$/);
+      if(m){nm=m[1];q=parseInt(m[2])}else nm=l;
+    }
+    if(!nm||(/^(name|item|part|description|qty|quantity)\b/i.test(nm)&&!q))return;
+    out.push({name:nm,part:pt,qty:q});
+  });
+  return out;
+}
+function msg(title,body){
+  open('<h2 style="margin:0">'+title+'</h2><div class="meta" id="sp">'+body+'</div><div class="btns"><button class="pri" id="fx">OK</button></div>');
+  $("fx").onclick=close;
+}
+function scan(file){
+  var dead=false;
+  open('<h2 style="margin:0">Reading photo…</h2><div class="meta" id="sp">Loading text reader…</div><div class="btns"><button id="fx">Cancel</button></div>');
+  $("fx").onclick=function(){dead=true;close()};
+  loadOCR().then(function(){return shrink(file,2000)}).then(function(cv){
+    return Tesseract.recognize(cv,"eng",{logger:function(m){var e=$("sp");if(!dead&&e&&m.status==="recognizing text")e.textContent="Reading… "+Math.round(m.progress*100)+"%"}});
+  }).then(function(r){if(!dead)review(parseScan(r.data.text))}).catch(function(e){if(!dead)msg("Scan failed",esc(e.message||e))});
+}
+function review(rows){
+  if(!rows.length)return msg("Nothing found","No rows were found. Try a closer, brighter, straight-on photo.");
+  var dg=cur==="all"?groups[0].id:cur;
+  open('<h2 style="margin:0">Check what was read</h2><div class="meta">Fix anything wrong and untick rows you do not want. Columns: name, part #, qty.</div><label>Add to group</label><select id="sg">'+groups.map(function(g){return'<option value="'+g.id+'"'+(g.id===dg?' selected':'')+'>'+esc(g.name)+'</option>'}).join("")+'</select><div style="margin-top:10px">'+rows.map(function(r){return'<div class="sr"><input type="checkbox" checked><input class="n" value="'+esc(r.name)+'" placeholder="Name"><input class="p" value="'+esc(r.part)+'" placeholder="Part #"><input class="q" type="number" inputmode="numeric" value="'+r.qty+'"></div>'}).join("")+'</div><div class="btns"><button id="fx">Cancel</button><button class="pri" id="fs">Add selected</button></div>');
+  $("fx").onclick=close;
+  $("fs").onclick=function(){
+    var g=$("sg").value;
+    document.querySelectorAll("#sheet .sr").forEach(function(row,n){
+      var f=row.querySelectorAll("input");
+      if(!f[0].checked)return;
+      var nm=f[1].value.trim();if(!nm)return;
+      items.push({id:String(Date.now())+n,g:g,name:nm,part:f[2].value.trim(),cat:"",loc:"",qty:Math.max(0,parseInt(f[3].value)||0),min:0});
+    });
     save();close();render();
   };
 }
@@ -237,6 +298,8 @@ $("imp").onclick=function(){
     save();close();render();
   };
 };
+$("scan").onclick=function(){$("sf").click()};
+$("sf").onchange=function(e){var f=e.target.files[0];e.target.value="";if(f)scan(f)};
 $("si").onclick=async function(){
   $("lm").textContent="Signing in…";
   var r=await sb.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value});
