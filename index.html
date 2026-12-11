@@ -296,11 +296,17 @@ function review(rows){
 }
 var chat=[],busy=false;
 function invText(){return items.map(function(i){return[i.id,i.name,i.part||"",i.cat||"",i.loc||"",i.qty,i.min||0,gname(i.g)].join("|")}).join("\n").slice(0,40000)}
-function grp(n){n=String(n||"").trim().toLowerCase();var g=groups.filter(function(x){return x.name.toLowerCase()===n})[0];return g?g.id:(cur!=="all"?cur:groups[0].id)}
+function grpFind(n){
+  n=String(n||"").trim().toLowerCase();if(!n)return"";
+  var ex=groups.filter(function(x){return x.name.toLowerCase()===n})[0];if(ex)return ex.id;
+  var part=groups.filter(function(x){var g=x.name.toLowerCase();return g.indexOf(n)>-1||n.indexOf(g)>-1});
+  return part.length===1?part[0].id:"";
+}
+function grp(n){return grpFind(n)||(cur!=="all"?cur:groups[0].id)}
 var LBL={name:"name",part:"part #",cat:"category",loc:"location"};
 function actInfo(a){
   var t=a.type,it=a.id?items.filter(function(x){return x.id===String(a.id)})[0]:null;
-  if(t==="add_part"){var n=String(a.name||"").trim();return n?{ok:1,t:"Add \u201c"+n+"\u201d"+(a.part?" ("+a.part+")":"")+", qty "+(Math.max(0,parseInt(a.qty))||0)+", group "+gname(grp(a.group))}:{ok:0,t:"Add part: no name given"}}
+  if(t==="add_part"){var n=String(a.name||"").trim();if(n&&a.group&&!grpFind(a.group))return{ok:0,t:"Group \u201c"+a.group+"\u201d doesn\u2019t exist. Your groups: "+groups.map(function(g){return g.name}).join(", ")};return n?{ok:1,t:"Add \u201c"+n+"\u201d"+(a.part?" ("+a.part+")":"")+", qty "+(Math.max(0,parseInt(a.qty))||0)+", group "+gname(grp(a.group))}:{ok:0,t:"Add part: no name given"}}
   if(!it)return{ok:0,t:"Could not find that item in your list"};
   if(t==="adjust_qty"){var c=parseInt(a.change);return isNaN(c)?{ok:0,t:"Invalid quantity change"}:{ok:1,t:it.name+": qty "+it.qty+" \u2192 "+Math.max(0,it.qty+c)}}
   if(t==="set_qty"){var q=parseInt(a.qty);return isNaN(q)?{ok:0,t:"Invalid quantity"}:{ok:1,t:it.name+": qty "+it.qty+" \u2192 "+Math.max(0,q)}}
@@ -308,6 +314,7 @@ function actInfo(a){
     var ch=[];
     ["name","part","cat","loc"].forEach(function(k){if(a[k]!=null&&String(a[k]).trim()!==(it[k]||""))ch.push(LBL[k]+" \u201c"+(it[k]||"")+"\u201d \u2192 \u201c"+String(a[k]).trim()+"\u201d")});
     if(a.min!=null&&!isNaN(parseInt(a.min))&&parseInt(a.min)!==it.min)ch.push("low-stock alert "+it.min+" \u2192 "+Math.max(0,parseInt(a.min)));
+    if(a.group){var gid=grpFind(a.group);if(!gid)return{ok:0,t:it.name+": group \u201c"+a.group+"\u201d doesn\u2019t exist. Your groups: "+groups.map(function(g){return g.name}).join(", ")};if(gid!==it.g)ch.push("group "+gname(it.g)+" \u2192 "+gname(gid))}
     return ch.length?{ok:1,t:it.name+": "+ch.join(", ")}:{ok:0,t:it.name+": nothing to change"};
   }
   return{ok:0,t:"Unsupported change"};
@@ -321,6 +328,7 @@ function applyAct(a,n){
   else if(t==="update_part"){
     ["name","part","cat","loc"].forEach(function(k){if(a[k]!=null&&(k!=="name"||String(a[k]).trim()))it[k]=String(a[k]).trim()});
     if(a.min!=null&&!isNaN(parseInt(a.min)))it.min=Math.max(0,parseInt(a.min));
+    if(a.group){var gid=grpFind(a.group);if(gid)it.g=gid}
   }
 }
 function drawChat(wait){
@@ -399,7 +407,7 @@ async function askAI(){
   try{
     var s=await sb.auth.getSession();
     if(!s.data.session)throw new Error("You are signed out. Reload and sign in again.");
-    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.slice(-8).map(function(m){return{role:m.role,content:m.content}}),inventory:invText()}});
+    var r=await sb.functions.invoke("ask-assistant",{body:{messages:chat.slice(-8).map(function(m){return{role:m.role,content:m.content}}),inventory:invText(),groups:groups.map(function(g){return g.name})}});
     if(r.error)throw new Error(await fnErr(r.error));
     var d=r.data||{};
     var am={role:"assistant",content:d.reply||(d.actions&&d.actions.length?"Here is what I would change:":"No answer."),acts:(d.actions&&d.actions.length)?d.actions:null};
