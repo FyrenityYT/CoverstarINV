@@ -26,7 +26,7 @@ input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:
 button{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:10px 14px;cursor:pointer}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 button.on{border-color:var(--acc);color:var(--acc)}
-.chips{display:flex;gap:8px;margin-bottom:12px}
+.chips{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .chips button{flex:0 0 auto}
 .item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center}
 .item.low{border-color:var(--warn);background:var(--warnbg)}
@@ -68,6 +68,7 @@ button.on{border-color:var(--acc);color:var(--acc)}
   <div class="chips">
     <button id="fAll" class="on">All</button>
     <button id="fLow">Low stock</button>
+    <button id="fDup">Duplicates</button>
     <span style="flex:1"></span>
     <button id="add" class="pri">+ Add part</button>
   </div>
@@ -136,6 +137,7 @@ async function boot(){
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function isLow(i){return i.min>0&&i.qty<=i.min}
+function pdup(i){var p=(i.part||"").trim().toLowerCase();return !!p&&items.filter(function(x){return (x.part||"").trim().toLowerCase()===p}).length>1}
 function gi(){return items.filter(function(i){return cur==="all"||i.g===cur})}
 function gname(id){var g=groups.filter(function(x){return x.id===id})[0];return g?g.name:""}
 function gidByName(n){n=(n||"").trim();if(!n)return cur!=="all"?cur:groups[0].id;var g=groups.filter(function(x){return x.name.toLowerCase()===n.toLowerCase()})[0];if(!g){g={id:"g"+Date.now()+groups.length,name:n};groups.push(g)}return g.id}
@@ -154,14 +156,16 @@ function render(){renderTabs();
   var q=$("q").value.toLowerCase(),cv=sel.value;
   var shown=gi().filter(function(i){
     if(filter==="low"&&!isLow(i))return false;
+    if(filter==="dup"&&!pdup(i))return false;
     if(cv&&i.cat!==cv)return false;
     return !q||(i.name+" "+i.part+" "+i.loc+" "+i.cat).toLowerCase().indexOf(q)>-1;
   }).sort(function(a,b){return a.name.localeCompare(b.name)});
   $("sItems").textContent=gi().length;
   $("sUnits").textContent=gi().reduce(function(s,i){return s+i.qty},0);
   $("sLow").textContent=gi().filter(isLow).length;
+  var nd=gi().filter(pdup).length;$("fDup").textContent="Duplicates"+(nd?" ("+nd+")":"");
   $("list").innerHTML=shown.length?shown.map(function(i){
-    return'<div class="item'+(isLow(i)?' low':'')+'" data-id="'+i.id+'">'+(i.img?'<img class="th" src="'+i.img+'" alt="" data-edit="'+i.id+'">':'')+'<div class="info" data-edit="'+i.id+'"><div class="nm">'+esc(i.name)+'</div><div class="meta">'+(cur==="all"?[gname(i.g)]:[]).concat([i.part,i.cat,i.loc]).filter(Boolean).map(esc).join(" · ")+(i.min?' · min '+i.min:'')+'</div>'+(isLow(i)?'<div class="badge">LOW STOCK</div>':'')+'</div><div class="qty"><button data-d="-1" data-id="'+i.id+'">−</button><b>'+i.qty+'</b><button data-d="1" data-id="'+i.id+'">+</button></div></div>';
+    return'<div class="item'+(isLow(i)?' low':'')+'" data-id="'+i.id+'">'+(i.img?'<img class="th" src="'+i.img+'" alt="" data-edit="'+i.id+'">':'')+'<div class="info" data-edit="'+i.id+'"><div class="nm">'+esc(i.name)+'</div><div class="meta">'+(cur==="all"?[gname(i.g)]:[]).concat([i.part,i.cat,i.loc]).filter(Boolean).map(esc).join(" · ")+(i.min?' · min '+i.min:'')+'</div>'+(isLow(i)?'<div class="badge">LOW STOCK</div>':'')+(pdup(i)?'<div class="badge" style="color:#d9a000">⚠ DUPLICATE PART #</div>':'')+'</div><div class="qty"><button data-d="-1" data-id="'+i.id+'">−</button><b>'+i.qty+'</b><button data-d="1" data-id="'+i.id+'">+</button></div></div>';
   }).join(""):'<div class="empty">'+(items.length?'No matches.':'No parts yet. Tap “Add part” to start.')+'</div>';
 }
 function open(html){$("sheet").innerHTML=html;$("ov").classList.add("show")}
@@ -284,8 +288,11 @@ $("sheet").onchange=function(e){
   if(g&&v){g.name=v;save();render()}else if(g)e.target.value=g.name;
 };
 $("q").oninput=render;$("cat").onchange=render;
-$("fAll").onclick=function(){filter="all";$("fAll").className="on";$("fLow").className="";render()};
-$("fLow").onclick=function(){filter="low";$("fLow").className="on";$("fAll").className="";render()};
+["fAll","fLow","fDup"].forEach(function(id){$(id).onclick=function(){
+  filter={fAll:"all",fLow:"low",fDup:"dup"}[id];
+  ["fAll","fLow","fDup"].forEach(function(k){$(k).className=k===id?"on":""});
+  render();
+}});
 $("ov").onclick=function(e){if(e.target===$("ov"))close()};
 $("copy").onclick=function(){
   var t=csv(),btn=$("copy");
