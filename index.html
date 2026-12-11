@@ -329,7 +329,7 @@ function actInfo(a){
     if(a.group){var gid=grpFind(a.group);if(!gid)return{ok:0,t:it.name+": group \u201c"+a.group+"\u201d doesn\u2019t exist. Your groups: "+groups.map(function(g){return g.name}).join(", ")};if(gid!==it.g)ch.push("group "+gname(it.g)+" \u2192 "+gname(gid))}
     return ch.length?{ok:1,t:it.name+": "+ch.join(", ")}:{ok:0,t:it.name+": nothing to change"};
   }
-  return{ok:0,t:"Unsupported change"};
+  return{ok:0,t:"Unsupported change ("+String(t||"none")+"). If this says move_qty, your index.html is out of date."};
 }
 function applyAct(a,n){
   var t=a.type,it=a.id?items.filter(function(x){return x.id===String(a.id)})[0]:null;
